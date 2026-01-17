@@ -1,0 +1,583 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { Rocket, Database, BookOpen, Play, CheckCircle, AlertCircle, Terminal, Star, Trophy, ChevronRight, RefreshCw, Moon, Sun } from 'lucide-react';
+
+// --- MOCK DATABASE ---
+// A fun dataset for Grade 7 students
+const MOON_DATA = [
+  { id: 1, name: "Apollo", crater_count: 50, gravity: 1.6, atmosphere: "None" },
+  { id: 2, name: "Luna", crater_count: 120, gravity: 1.6, atmosphere: "Trace" },
+  { id: 3, name: "Titan", crater_count: 15, gravity: 1.4, atmosphere: "Thick" },
+  { id: 4, name: "Europa", crater_count: 5, gravity: 1.3, atmosphere: "None" },
+];
+
+const ASTRONAUTS_DATA = [
+  { id: 1, name: "Buzz", rank: "Commander", missions: 5, planet: "Mars", age: 34 },
+  { id: 2, name: "Sarah", rank: "Pilot", missions: 3, planet: "Mars", age: 29 },
+  { id: 3, name: "Neil", rank: "Commander", missions: 8, planet: "Moon", age: 42 },
+  { id: 4, name: "Mae", rank: "Scientist", missions: 2, planet: "Jupiter", age: 27 },
+  { id: 5, name: "Chris", rank: "Engineer", missions: 4, planet: "Moon", age: 31 },
+  { id: 6, name: "Ellen", rank: "Pilot", missions: 6, planet: "Jupiter", age: 36 },
+];
+
+// --- SIMPLE SQL PARSER & ENGINE (Simulation) ---
+// Note: This is a simplified regex-based parser for educational purposes. 
+// It handles the specific subset of SQL requested.
+
+const executeQuery = (query, db) => {
+  try {
+    const q = query.trim().replace(/;/g, '');
+    if (!q) return [];
+    
+    // Normalize spaces
+    const normalizedQ = q.replace(/\s+/g, ' ');
+    
+    // Check basic structure
+    const selectMatch = normalizedQ.match(/^SELECT\s+(.+?)\s+FROM\s+(\w+)(?:\s+WHERE\s+(.+?))?(?:\s+GROUP BY\s+(.+?))?(?:\s+ORDER BY\s+(.+?))?$/i);
+    
+    if (!selectMatch) {
+      throw new Error("Invalid syntax. Start with SELECT ... FROM table_name");
+    }
+
+    const [_, selectPart, tablePart, wherePart, groupPart, orderPart] = selectMatch;
+
+    // 1. Select Table
+    let data = [];
+    if (tablePart.toLowerCase() === 'astronauts') data = [...ASTRONAUTS_DATA];
+    else if (tablePart.toLowerCase() === 'moons') data = [...MOON_DATA];
+    else throw new Error(`Table '${tablePart}' not found. Try 'astronauts'.`);
+
+    // 2. Filter (WHERE)
+    if (wherePart) {
+      data = data.filter(row => {
+        // Very basic parser for AND/OR. Splits by OR first, then AND.
+        // This is a naive implementation for simple educational queries.
+        const orConditions = wherePart.split(/\s+OR\s+/i);
+        return orConditions.some(orCond => {
+          const andConditions = orCond.split(/\s+AND\s+/i);
+          return andConditions.every(andCond => {
+            let negate = false;
+            let cond = andCond.trim();
+            if (cond.toUpperCase().startsWith("NOT ")) {
+              negate = true;
+              cond = cond.substring(4).trim();
+            }
+
+            let result = false;
+            if (cond.includes('>=')) {
+              const [k, v] = cond.split('>=').map(s => s.trim());
+              result = row[k] >= (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
+            } else if (cond.includes('<=')) {
+              const [k, v] = cond.split('<=').map(s => s.trim());
+              result = row[k] <= (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
+            } else if (cond.includes('!=')) { // Allow != 
+              const [k, v] = cond.split('!=').map(s => s.trim());
+              result = row[k] != (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
+            } else if (cond.includes('<>')) { // Standard SQL
+              const [k, v] = cond.split('<>').map(s => s.trim());
+              result = row[k] != (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
+            } else if (cond.includes('>')) {
+              const [k, v] = cond.split('>').map(s => s.trim());
+              result = row[k] > (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
+            } else if (cond.includes('<')) {
+              const [k, v] = cond.split('<').map(s => s.trim());
+              result = row[k] < (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
+            } else if (cond.includes('=')) {
+              const [k, v] = cond.split('=').map(s => s.trim());
+              const val = v.replace(/'/g, "");
+              result = String(row[k]).toLowerCase() === String(val).toLowerCase();
+            } else {
+              throw new Error("Unknown comparison in WHERE clause.");
+            }
+            return negate ? !result : result;
+          });
+        });
+      });
+    }
+
+    // 3. Grouping (GROUP BY) - Simplistic implementation
+    // If grouped, we transform the data into groups for aggregation
+    let isGrouped = false;
+    if (groupPart) {
+      isGrouped = true;
+      const groupCol = groupPart.trim();
+      const groups = {};
+      data.forEach(row => {
+        const key = row[groupCol];
+        if (!groups[key]) groups[key] = [];
+        groups[key].push(row);
+      });
+      // We don't flatten yet, we wait for SELECT to handle aggregates
+      data = Object.keys(groups).map(key => ({ _groupKey: key, rows: groups[key] }));
+    }
+
+    // 4. Selection & Aggregates (SELECT)
+    const cols = selectPart.split(',').map(c => c.trim());
+    const isDistinct = selectPart.toUpperCase().startsWith('DISTINCT ');
+    
+    let finalData = [];
+    
+    if (isGrouped) {
+      // Handle aggregates on groups
+      finalData = data.map(group => {
+        const rowObj = {};
+        cols.forEach(col => {
+          const colUpper = col.toUpperCase();
+          if (colUpper.includes('COUNT(')) {
+             rowObj['count'] = group.rows.length;
+          } else if (colUpper.includes('SUM(')) {
+             const field = col.match(/\((.+)\)/)[1];
+             rowObj[`sum_${field}`] = group.rows.reduce((acc, r) => acc + (r[field]||0), 0);
+          } else if (colUpper.includes('AVG(')) {
+             const field = col.match(/\((.+)\)/)[1];
+             const sum = group.rows.reduce((acc, r) => acc + (r[field]||0), 0);
+             rowObj[`avg_${field}`] = parseFloat((sum / group.rows.length).toFixed(1));
+          } else if (colUpper.includes('MAX(')) {
+             const field = col.match(/\((.+)\)/)[1];
+             rowObj[`max_${field}`] = Math.max(...group.rows.map(r => r[field]));
+          } else if (colUpper.includes('MIN(')) {
+             const field = col.match(/\((.+)\)/)[1];
+             rowObj[`min_${field}`] = Math.min(...group.rows.map(r => r[field]));
+          } else {
+             // Assume it's the grouping key or valid column (taking first row's val)
+             rowObj[col] = group.rows[0][col]; 
+          }
+        });
+        return rowObj;
+      });
+    } else {
+      // Standard Select or Aggregate on whole table
+      const hasAggregates = cols.some(c => c.toUpperCase().match(/(SUM|COUNT|AVG|MAX|MIN)\(/));
+      
+      if (hasAggregates) {
+        const rowObj = {};
+        cols.forEach(col => {
+           const colUpper = col.toUpperCase();
+           if (colUpper.includes('COUNT(*)')) {
+             rowObj['count'] = data.length;
+           } else if (colUpper.includes('SUM(')) {
+             const field = col.match(/\((.+)\)/)[1];
+             rowObj[`sum_${field}`] = data.reduce((acc, r) => acc + (r[field]||0), 0);
+           } else if (colUpper.includes('AVG(')) {
+             const field = col.match(/\((.+)\)/)[1];
+             const sum = data.reduce((acc, r) => acc + (r[field]||0), 0);
+             rowObj[`avg_${field}`] = data.length ? parseFloat((sum / data.length).toFixed(1)) : 0;
+           } else if (colUpper.includes('MAX(')) {
+             const field = col.match(/\((.+)\)/)[1];
+             rowObj[`max_${field}`] = data.length ? Math.max(...data.map(r => r[field])) : 0;
+           } else if (colUpper.includes('MIN(')) {
+             const field = col.match(/\((.+)\)/)[1];
+             rowObj[`min_${field}`] = data.length ? Math.min(...data.map(r => r[field])) : 0;
+           }
+        });
+        finalData = [rowObj];
+      } else {
+        // Normal select
+        finalData = data.map(row => {
+          if (cols[0] === '*') return row;
+          const newRow = {};
+          cols.forEach(c => {
+             const cleanC = c.replace('DISTINCT ', '');
+             newRow[cleanC] = row[cleanC];
+          });
+          return newRow;
+        });
+      }
+    }
+
+    // Handle DISTINCT
+    if (isDistinct && !isGrouped) {
+       const seen = new Set();
+       finalData = finalData.filter(row => {
+         const key = JSON.stringify(row);
+         if (seen.has(key)) return false;
+         seen.add(key);
+         return true;
+       });
+    }
+
+    // 5. Order By
+    if (orderPart) {
+      const [col, dir] = orderPart.trim().split(/\s+/);
+      const isDesc = dir && dir.toUpperCase() === 'DESC';
+      finalData.sort((a, b) => {
+        if (a[col] < b[col]) return isDesc ? 1 : -1;
+        if (a[col] > b[col]) return isDesc ? -1 : 1;
+        return 0;
+      });
+    }
+
+    return finalData;
+
+  } catch (err) {
+    throw err;
+  }
+};
+
+
+// --- LESSON CONTENT ---
+const LEVELS = [
+  {
+    id: 1,
+    title: "Mission Briefing (SELECT)",
+    desc: "Retrieve data from the computer.",
+    content: "The SELECT command tells the database which columns you want to see. The * symbol means 'everything'.",
+    example: "SELECT * FROM astronauts",
+    challenge: "Select all columns from the 'astronauts' table.",
+    solutionQuery: "SELECT * FROM astronauts",
+    keywords: ["SELECT", "FROM", "*"]
+  },
+  {
+    id: 2,
+    title: "Filter Targets (WHERE)",
+    desc: "Find specific astronauts.",
+    content: "Use WHERE to filter results. You can check text with = 'Value' or numbers with >, <.",
+    example: "SELECT * FROM astronauts WHERE planet = 'Mars'",
+    challenge: "Find all astronauts who are on the planet 'Jupiter'.",
+    solutionQuery: "SELECT * FROM astronauts WHERE planet = 'Jupiter'",
+    keywords: ["WHERE", "=", "Strings"]
+  },
+  {
+    id: 3,
+    title: "Advanced Filtering (AND/OR)",
+    desc: "Combine conditions.",
+    content: "Use AND to require both things to be true. Use OR if either can be true. Use NOT to exclude.",
+    example: "SELECT * FROM astronauts WHERE planet = 'Mars' AND age > 30",
+    challenge: "Find astronauts who have done more than 4 missions AND are older than 40.",
+    solutionQuery: "SELECT * FROM astronauts WHERE missions > 4 AND age > 40",
+    keywords: ["AND", "OR", "NOT"]
+  },
+  {
+    id: 4,
+    title: "Sort the Ranks (ORDER BY)",
+    desc: "Organize the data.",
+    content: "ORDER BY sorts the results. Default is ascending (small to big). Add DESC for descending (big to small).",
+    example: "SELECT * FROM astronauts ORDER BY age DESC",
+    challenge: "List astronauts sorted by missions from highest to lowest (DESC).",
+    solutionQuery: "SELECT * FROM astronauts ORDER BY missions DESC",
+    keywords: ["ORDER BY", "ASC", "DESC"]
+  },
+  {
+    id: 5,
+    title: "Mission Stats (Aggregates)",
+    desc: "Calculate totals and averages.",
+    content: "SQL can do math! COUNT(*) counts rows. AVG(col) finds the average. MAX(col) finds the biggest number.",
+    example: "SELECT AVG(age) FROM astronauts",
+    challenge: "Find the MAX (highest) number of missions anyone has flown.",
+    solutionQuery: "SELECT MAX(missions) FROM astronauts",
+    keywords: ["MAX", "MIN", "COUNT", "AVG", "SUM"]
+  },
+  {
+    id: 6,
+    title: "Grouping Squads (GROUP BY)",
+    desc: "Group data by category.",
+    content: "GROUP BY puts rows with the same value together. Usually used with COUNT or AVG.",
+    example: "SELECT planet, COUNT(*) FROM astronauts GROUP BY planet",
+    challenge: "Show the count of astronauts for each rank (GROUP BY rank).",
+    solutionQuery: "SELECT rank, COUNT(*) FROM astronauts GROUP BY rank",
+    keywords: ["GROUP BY"]
+  }
+];
+
+// --- COMPONENTS ---
+
+const Navigation = ({ activeTab, setTab }) => (
+  <nav className="fixed bottom-0 left-0 w-full bg-slate-900 border-t border-slate-700 pb-safe pt-2 px-4 flex justify-around items-center z-50 text-xs sm:text-sm">
+    <button onClick={() => setTab('learn')} className={`flex flex-col items-center p-2 ${activeTab === 'learn' ? 'text-blue-400' : 'text-slate-400'}`}>
+      <BookOpen size={24} />
+      <span>Learn</span>
+    </button>
+    <button onClick={() => setTab('playground')} className={`flex flex-col items-center p-2 ${activeTab === 'playground' ? 'text-purple-400' : 'text-slate-400'}`}>
+      <Terminal size={24} />
+      <span>Code</span>
+    </button>
+    <button onClick={() => setTab('challenges')} className={`flex flex-col items-center p-2 ${activeTab === 'challenges' ? 'text-yellow-400' : 'text-slate-400'}`}>
+      <Rocket size={24} />
+      <span>Missions</span>
+    </button>
+  </nav>
+);
+
+const ResultTable = ({ data, error }) => {
+  if (error) return (
+    <div className="bg-red-900/50 border border-red-500 text-red-200 p-4 rounded-lg flex items-start gap-2 animate-pulse">
+      <AlertCircle className="shrink-0 mt-1" size={18} />
+      <span className="font-mono text-sm">{error}</span>
+    </div>
+  );
+  
+  if (!data || data.length === 0) return (
+    <div className="text-slate-500 italic text-center p-8 border border-slate-700 border-dashed rounded-lg">
+      No results returned from deep space...
+    </div>
+  );
+
+  const cols = Object.keys(data[0]);
+
+  return (
+    <div className="overflow-x-auto rounded-lg border border-slate-700 shadow-xl">
+      <table className="w-full text-left text-sm text-slate-300">
+        <thead className="bg-slate-800 uppercase font-mono text-xs text-slate-400">
+          <tr>
+            {cols.map(col => <th key={col} className="px-4 py-3 border-b border-slate-700">{col}</th>)}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-700 bg-slate-900/50">
+          {data.map((row, i) => (
+            <tr key={i} className="hover:bg-slate-800/50 transition-colors">
+              {cols.map(col => <td key={col} className="px-4 py-3">{row[col]}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+const Editor = ({ initialQuery, onRun, layout = "default" }) => {
+  const [query, setQuery] = useState(initialQuery);
+
+  useEffect(() => { setQuery(initialQuery); }, [initialQuery]);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="relative">
+        <textarea
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="w-full h-32 bg-slate-950 text-green-400 font-mono text-base p-4 rounded-lg border border-slate-700 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none shadow-inner resize-none"
+          spellCheck="false"
+        />
+        <div className="absolute top-2 right-2 flex gap-2">
+           <button 
+            onClick={() => setQuery(initialQuery)}
+            className="p-1 bg-slate-800 text-slate-400 rounded hover:text-white"
+            title="Reset"
+          >
+            <RefreshCw size={14} />
+          </button>
+        </div>
+      </div>
+      <button 
+        onClick={() => onRun(query)}
+        className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded-lg flex items-center justify-center gap-2 shadow-lg shadow-blue-900/20 active:scale-95 transition-all"
+      >
+        <Play size={20} fill="currentColor" />
+        RUN QUERY
+      </button>
+    </div>
+  );
+};
+
+// --- SCREENS ---
+
+const LearnScreen = ({ onStartChallenge }) => (
+  <div className="pb-24 pt-6 px-4 max-w-2xl mx-auto">
+    <header className="mb-8 text-center">
+      <h1 className="text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-400 mb-2">Space SQL</h1>
+      <p className="text-slate-400">Master the database of the galaxy.</p>
+    </header>
+
+    <div className="space-y-6">
+      {LEVELS.map((level) => (
+        <div key={level.id} className="bg-slate-800/50 border border-slate-700 rounded-xl p-6 hover:border-blue-500/50 transition-colors">
+          <div className="flex justify-between items-start mb-4">
+            <div>
+              <span className="text-blue-400 text-xs font-bold tracking-wider uppercase">Level {level.id}</span>
+              <h3 className="text-xl font-bold text-white mt-1">{level.title}</h3>
+            </div>
+            {level.keywords.map(k => (
+               <span key={k} className="hidden sm:inline-block text-[10px] bg-slate-900 text-slate-400 px-2 py-1 rounded border border-slate-700 ml-1">{k}</span>
+            ))}
+          </div>
+          
+          <p className="text-slate-300 mb-4 leading-relaxed">{level.content}</p>
+          
+          <div className="bg-slate-950 rounded p-3 font-mono text-sm text-green-400 mb-4 border-l-4 border-green-500">
+            {level.example}
+          </div>
+
+          <button 
+            onClick={() => onStartChallenge(level.id)}
+            className="w-full py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-white font-medium flex items-center justify-center gap-2 transition-colors"
+          >
+            Start Mission <ChevronRight size={16} />
+          </button>
+        </div>
+      ))}
+    </div>
+  </div>
+);
+
+const PlaygroundScreen = () => {
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+
+  const handleRun = (q) => {
+    try {
+      const data = executeQuery(q, ASTRONAUTS_DATA); // Default to full context
+      setResult(data);
+      setError(null);
+    } catch (e) {
+      setError(e.message);
+      setResult(null);
+    }
+  };
+
+  return (
+    <div className="pb-24 pt-4 px-4 h-screen flex flex-col max-w-4xl mx-auto">
+      <h2 className="text-2xl font-bold text-white mb-4 flex items-center gap-2">
+        <Terminal className="text-purple-400" />
+        SQL Playground
+      </h2>
+      
+      <div className="mb-4 bg-slate-800/50 p-3 rounded-lg text-sm text-slate-400 border border-slate-700">
+        <p className="mb-2 font-bold text-slate-300">Available Tables:</p>
+        <div className="flex gap-4">
+          <div>
+            <span className="text-yellow-400 font-mono">astronauts</span>
+            <span className="text-xs block text-slate-500">id, name, rank, missions, planet, age</span>
+          </div>
+          <div>
+            <span className="text-yellow-400 font-mono">moons</span>
+            <span className="text-xs block text-slate-500">id, name, crater_count, gravity</span>
+          </div>
+        </div>
+      </div>
+
+      <Editor initialQuery="SELECT * FROM astronauts" onRun={handleRun} />
+      
+      <div className="mt-6 flex-1 min-h-0 overflow-auto">
+        <h3 className="text-slate-400 text-xs uppercase font-bold tracking-wider mb-2">Results Feed</h3>
+        <ResultTable data={result} error={error} />
+      </div>
+    </div>
+  );
+};
+
+const ChallengeScreen = ({ initialLevelId }) => {
+  const [currentLevelId, setCurrentLevelId] = useState(initialLevelId || 1);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+  const [success, setSuccess] = useState(false);
+
+  const level = LEVELS.find(l => l.id === currentLevelId);
+
+  // Reset state when level changes
+  useEffect(() => {
+    setResult(null);
+    setError(null);
+    setSuccess(false);
+  }, [currentLevelId]);
+
+  const handleRun = (userQuery) => {
+    try {
+      setError(null);
+      setSuccess(false);
+      
+      // 1. Run user query
+      const userResult = executeQuery(userQuery, ASTRONAUTS_DATA);
+      setResult(userResult);
+
+      // 2. Run official solution
+      const solutionResult = executeQuery(level.solutionQuery, ASTRONAUTS_DATA);
+
+      // 3. Compare (Basic JSON stringify comparison)
+      if (JSON.stringify(userResult) === JSON.stringify(solutionResult)) {
+        setSuccess(true);
+      } else {
+        // Simple heuristic hint
+        if (userResult.length === 0 && solutionResult.length > 0) {
+            setError("Mission failed: No data returned.");
+        } else if (userResult.length !== solutionResult.length) {
+            setError("Mission failed: Incorrect number of rows returned.");
+        } else {
+            setError("Mission failed: The data doesn't match the objective.");
+        }
+      }
+
+    } catch (e) {
+      setError(e.message);
+      setResult(null);
+    }
+  };
+
+  const nextLevel = () => {
+    if (currentLevelId < LEVELS.length) {
+      setCurrentLevelId(currentLevelId + 1);
+    }
+  };
+
+  return (
+    <div className="pb-24 pt-4 px-4 max-w-3xl mx-auto">
+      <div className="flex items-center justify-between mb-6">
+        <h2 className="text-xl font-bold text-white flex items-center gap-2">
+          <Star className="text-yellow-400" fill="currentColor" />
+          Mission {level.id}: {level.title}
+        </h2>
+        <span className="text-xs bg-slate-800 text-slate-400 px-2 py-1 rounded">
+          {currentLevelId} / {LEVELS.length}
+        </span>
+      </div>
+
+      <div className="bg-blue-900/20 border border-blue-500/30 p-4 rounded-xl mb-6">
+        <h3 className="text-blue-300 font-bold mb-1 uppercase text-xs tracking-wider">Objective</h3>
+        <p className="text-lg text-white">{level.challenge}</p>
+      </div>
+
+      <Editor initialQuery="" onRun={handleRun} />
+
+      {success && (
+        <div className="mt-6 bg-green-500/20 border border-green-500 text-green-200 p-6 rounded-xl flex flex-col items-center animate-in fade-in zoom-in duration-300">
+          <Trophy size={48} className="text-yellow-400 mb-2" />
+          <h3 className="text-xl font-bold text-white">Mission Accomplished!</h3>
+          <p className="mb-4">Excellent work, cadet.</p>
+          {currentLevelId < LEVELS.length ? (
+            <button 
+              onClick={nextLevel}
+              className="bg-green-600 hover:bg-green-500 text-white px-6 py-2 rounded-lg font-bold shadow-lg"
+            >
+              Next Mission
+            </button>
+          ) : (
+            <p className="text-yellow-400 font-bold">ALL MISSIONS COMPLETE!</p>
+          )}
+        </div>
+      )}
+
+      <div className="mt-8">
+        <ResultTable data={result} error={error} />
+      </div>
+    </div>
+  );
+};
+
+
+// --- MAIN APP ---
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('learn');
+  const [targetLevel, setTargetLevel] = useState(1);
+
+  const startChallenge = (id) => {
+    setTargetLevel(id);
+    setActiveTab('challenges');
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-200 font-sans selection:bg-blue-500/30">
+      
+      {/* PWA Hint for desktop view since this is mainly mobile focused */}
+      <div className="hidden lg:block fixed top-4 right-4 text-xs text-slate-600">
+        Best viewed on Mobile
+      </div>
+
+      <main>
+        {activeTab === 'learn' && <LearnScreen onStartChallenge={startChallenge} />}
+        {activeTab === 'playground' && <PlaygroundScreen />}
+        {activeTab === 'challenges' && <ChallengeScreen initialLevelId={targetLevel} />}
+      </main>
+
+      <Navigation activeTab={activeTab} setTab={setActiveTab} />
+    </div>
+  );
+}
