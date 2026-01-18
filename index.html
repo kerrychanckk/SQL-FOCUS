@@ -1,583 +1,541 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Rocket, Database, BookOpen, Play, CheckCircle, AlertCircle, Terminal, Star, Trophy, ChevronRight, RefreshCw, Moon, Sun } from 'lucide-react';
-
-// --- MOCK DATABASE ---
-// A fun dataset for Grade 7 students
-const MOON_DATA = [
-  { id: 1, name: "Apollo", crater_count: 50, gravity: 1.6, atmosphere: "None" },
-  { id: 2, name: "Luna", crater_count: 120, gravity: 1.6, atmosphere: "Trace" },
-  { id: 3, name: "Titan", crater_count: 15, gravity: 1.4, atmosphere: "Thick" },
-  { id: 4, name: "Europa", crater_count: 5, gravity: 1.3, atmosphere: "None" },
-];
-
-const ASTRONAUTS_DATA = [
-  { id: 1, name: "Buzz", rank: "Commander", missions: 5, planet: "Mars", age: 34 },
-  { id: 2, name: "Sarah", rank: "Pilot", missions: 3, planet: "Mars", age: 29 },
-  { id: 3, name: "Neil", rank: "Commander", missions: 8, planet: "Moon", age: 42 },
-  { id: 4, name: "Mae", rank: "Scientist", missions: 2, planet: "Jupiter", age: 27 },
-  { id: 5, name: "Chris", rank: "Engineer", missions: 4, planet: "Moon", age: 31 },
-  { id: 6, name: "Ellen", rank: "Pilot", missions: 6, planet: "Jupiter", age: 36 },
-];
-
-// --- SIMPLE SQL PARSER & ENGINE (Simulation) ---
-// Note: This is a simplified regex-based parser for educational purposes. 
-// It handles the specific subset of SQL requested.
-
-const executeQuery = (query, db) => {
-  try {
-    const q = query.trim().replace(/;/g, '');
-    if (!q) return [];
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Space SQL Academy</title>
     
-    // Normalize spaces
-    const normalizedQ = q.replace(/\s+/g, ' ');
+    <!-- PWA Setup for iOS -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Space SQL">
     
-    // Check basic structure
-    const selectMatch = normalizedQ.match(/^SELECT\s+(.+?)\s+FROM\s+(\w+)(?:\s+WHERE\s+(.+?))?(?:\s+GROUP BY\s+(.+?))?(?:\s+ORDER BY\s+(.+?))?$/i);
-    
-    if (!selectMatch) {
-      throw new Error("Invalid syntax. Start with SELECT ... FROM table_name");
-    }
-
-    const [_, selectPart, tablePart, wherePart, groupPart, orderPart] = selectMatch;
-
-    // 1. Select Table
-    let data = [];
-    if (tablePart.toLowerCase() === 'astronauts') data = [...ASTRONAUTS_DATA];
-    else if (tablePart.toLowerCase() === 'moons') data = [...MOON_DATA];
-    else throw new Error(`Table '${tablePart}' not found. Try 'astronauts'.`);
-
-    // 2. Filter (WHERE)
-    if (wherePart) {
-      data = data.filter(row => {
-        // Very basic parser for AND/OR. Splits by OR first, then AND.
-        // This is a naive implementation for simple educational queries.
-        const orConditions = wherePart.split(/\s+OR\s+/i);
-        return orConditions.some(orCond => {
-          const andConditions = orCond.split(/\s+AND\s+/i);
-          return andConditions.every(andCond => {
-            let negate = false;
-            let cond = andCond.trim();
-            if (cond.toUpperCase().startsWith("NOT ")) {
-              negate = true;
-              cond = cond.substring(4).trim();
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', 'sans-serif'],
+              mono: ['Fira Code', 'monospace'],
+            },
+            colors: {
+              space: {
+                900: '#0b0e17',
+                800: '#151b2e',
+                700: '#1e2942',
+              }
             }
-
-            let result = false;
-            if (cond.includes('>=')) {
-              const [k, v] = cond.split('>=').map(s => s.trim());
-              result = row[k] >= (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
-            } else if (cond.includes('<=')) {
-              const [k, v] = cond.split('<=').map(s => s.trim());
-              result = row[k] <= (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
-            } else if (cond.includes('!=')) { // Allow != 
-              const [k, v] = cond.split('!=').map(s => s.trim());
-              result = row[k] != (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
-            } else if (cond.includes('<>')) { // Standard SQL
-              const [k, v] = cond.split('<>').map(s => s.trim());
-              result = row[k] != (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
-            } else if (cond.includes('>')) {
-              const [k, v] = cond.split('>').map(s => s.trim());
-              result = row[k] > (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
-            } else if (cond.includes('<')) {
-              const [k, v] = cond.split('<').map(s => s.trim());
-              result = row[k] < (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
-            } else if (cond.includes('=')) {
-              const [k, v] = cond.split('=').map(s => s.trim());
-              const val = v.replace(/'/g, "");
-              result = String(row[k]).toLowerCase() === String(val).toLowerCase();
-            } else {
-              throw new Error("Unknown comparison in WHERE clause.");
-            }
-            return negate ? !result : result;
-          });
-        });
-      });
-    }
-
-    // 3. Grouping (GROUP BY) - Simplistic implementation
-    // If grouped, we transform the data into groups for aggregation
-    let isGrouped = false;
-    if (groupPart) {
-      isGrouped = true;
-      const groupCol = groupPart.trim();
-      const groups = {};
-      data.forEach(row => {
-        const key = row[groupCol];
-        if (!groups[key]) groups[key] = [];
-        groups[key].push(row);
-      });
-      // We don't flatten yet, we wait for SELECT to handle aggregates
-      data = Object.keys(groups).map(key => ({ _groupKey: key, rows: groups[key] }));
-    }
-
-    // 4. Selection & Aggregates (SELECT)
-    const cols = selectPart.split(',').map(c => c.trim());
-    const isDistinct = selectPart.toUpperCase().startsWith('DISTINCT ');
-    
-    let finalData = [];
-    
-    if (isGrouped) {
-      // Handle aggregates on groups
-      finalData = data.map(group => {
-        const rowObj = {};
-        cols.forEach(col => {
-          const colUpper = col.toUpperCase();
-          if (colUpper.includes('COUNT(')) {
-             rowObj['count'] = group.rows.length;
-          } else if (colUpper.includes('SUM(')) {
-             const field = col.match(/\((.+)\)/)[1];
-             rowObj[`sum_${field}`] = group.rows.reduce((acc, r) => acc + (r[field]||0), 0);
-          } else if (colUpper.includes('AVG(')) {
-             const field = col.match(/\((.+)\)/)[1];
-             const sum = group.rows.reduce((acc, r) => acc + (r[field]||0), 0);
-             rowObj[`avg_${field}`] = parseFloat((sum / group.rows.length).toFixed(1));
-          } else if (colUpper.includes('MAX(')) {
-             const field = col.match(/\((.+)\)/)[1];
-             rowObj[`max_${field}`] = Math.max(...group.rows.map(r => r[field]));
-          } else if (colUpper.includes('MIN(')) {
-             const field = col.match(/\((.+)\)/)[1];
-             rowObj[`min_${field}`] = Math.min(...group.rows.map(r => r[field]));
-          } else {
-             // Assume it's the grouping key or valid column (taking first row's val)
-             rowObj[col] = group.rows[0][col]; 
           }
-        });
-        return rowObj;
-      });
-    } else {
-      // Standard Select or Aggregate on whole table
-      const hasAggregates = cols.some(c => c.toUpperCase().match(/(SUM|COUNT|AVG|MAX|MIN)\(/));
-      
-      if (hasAggregates) {
-        const rowObj = {};
-        cols.forEach(col => {
-           const colUpper = col.toUpperCase();
-           if (colUpper.includes('COUNT(*)')) {
-             rowObj['count'] = data.length;
-           } else if (colUpper.includes('SUM(')) {
-             const field = col.match(/\((.+)\)/)[1];
-             rowObj[`sum_${field}`] = data.reduce((acc, r) => acc + (r[field]||0), 0);
-           } else if (colUpper.includes('AVG(')) {
-             const field = col.match(/\((.+)\)/)[1];
-             const sum = data.reduce((acc, r) => acc + (r[field]||0), 0);
-             rowObj[`avg_${field}`] = data.length ? parseFloat((sum / data.length).toFixed(1)) : 0;
-           } else if (colUpper.includes('MAX(')) {
-             const field = col.match(/\((.+)\)/)[1];
-             rowObj[`max_${field}`] = data.length ? Math.max(...data.map(r => r[field])) : 0;
-           } else if (colUpper.includes('MIN(')) {
-             const field = col.match(/\((.+)\)/)[1];
-             rowObj[`min_${field}`] = data.length ? Math.min(...data.map(r => r[field])) : 0;
-           }
-        });
-        finalData = [rowObj];
-      } else {
-        // Normal select
-        finalData = data.map(row => {
-          if (cols[0] === '*') return row;
-          const newRow = {};
-          cols.forEach(c => {
-             const cleanC = c.replace('DISTINCT ', '');
-             newRow[cleanC] = row[cleanC];
-          });
-          return newRow;
-        });
-      }
-    }
-
-    // Handle DISTINCT
-    if (isDistinct && !isGrouped) {
-       const seen = new Set();
-       finalData = finalData.filter(row => {
-         const key = JSON.stringify(row);
-         if (seen.has(key)) return false;
-         seen.add(key);
-         return true;
-       });
-    }
-
-    // 5. Order By
-    if (orderPart) {
-      const [col, dir] = orderPart.trim().split(/\s+/);
-      const isDesc = dir && dir.toUpperCase() === 'DESC';
-      finalData.sort((a, b) => {
-        if (a[col] < b[col]) return isDesc ? 1 : -1;
-        if (a[col] > b[col]) return isDesc ? -1 : 1;
-        return 0;
-      });
-    }
-
-    return finalData;
-
-  } catch (err) {
-    throw err;
-  }
-};
-
-
-// --- LESSON CONTENT ---
-const LEVELS = [
-  {
-    id: 1,
-    title: "Mission Briefing (SELECT)",
-    desc: "Retrieve data from the computer.",
-    content: "The SELECT command tells the database which columns you want to see. The * symbol means 'everything'.",
-    example: "SELECT * FROM astronauts",
-    challenge: "Select all columns from the 'astronauts' table.",
-    solutionQuery: "SELECT * FROM astronauts",
-    keywords: ["SELECT", "FROM", "*"]
-  },
-  {
-    id: 2,
-    title: "Filter Targets (WHERE)",
-    desc: "Find specific astronauts.",
-    content: "Use WHERE to filter results. You can check text with = 'Value' or numbers with >, <.",
-    example: "SELECT * FROM astronauts WHERE planet = 'Mars'",
-    challenge: "Find all astronauts who are on the planet 'Jupiter'.",
-    solutionQuery: "SELECT * FROM astronauts WHERE planet = 'Jupiter'",
-    keywords: ["WHERE", "=", "Strings"]
-  },
-  {
-    id: 3,
-    title: "Advanced Filtering (AND/OR)",
-    desc: "Combine conditions.",
-    content: "Use AND to require both things to be true. Use OR if either can be true. Use NOT to exclude.",
-    example: "SELECT * FROM astronauts WHERE planet = 'Mars' AND age > 30",
-    challenge: "Find astronauts who have done more than 4 missions AND are older than 40.",
-    solutionQuery: "SELECT * FROM astronauts WHERE missions > 4 AND age > 40",
-    keywords: ["AND", "OR", "NOT"]
-  },
-  {
-    id: 4,
-    title: "Sort the Ranks (ORDER BY)",
-    desc: "Organize the data.",
-    content: "ORDER BY sorts the results. Default is ascending (small to big). Add DESC for descending (big to small).",
-    example: "SELECT * FROM astronauts ORDER BY age DESC",
-    challenge: "List astronauts sorted by missions from highest to lowest (DESC).",
-    solutionQuery: "SELECT * FROM astronauts ORDER BY missions DESC",
-    keywords: ["ORDER BY", "ASC", "DESC"]
-  },
-  {
-    id: 5,
-    title: "Mission Stats (Aggregates)",
-    desc: "Calculate totals and averages.",
-    content: "SQL can do math! COUNT(*) counts rows. AVG(col) finds the average. MAX(col) finds the biggest number.",
-    example: "SELECT AVG(age) FROM astronauts",
-    challenge: "Find the MAX (highest) number of missions anyone has flown.",
-    solutionQuery: "SELECT MAX(missions) FROM astronauts",
-    keywords: ["MAX", "MIN", "COUNT", "AVG", "SUM"]
-  },
-  {
-    id: 6,
-    title: "Grouping Squads (GROUP BY)",
-    desc: "Group data by category.",
-    content: "GROUP BY puts rows with the same value together. Usually used with COUNT or AVG.",
-    example: "SELECT planet, COUNT(*) FROM astronauts GROUP BY planet",
-    challenge: "Show the count of astronauts for each rank (GROUP BY rank).",
-    solutionQuery: "SELECT rank, COUNT(*) FROM astronauts GROUP BY rank",
-    keywords: ["GROUP BY"]
-  }
-];
-
-// --- COMPONENTS ---
-
-const Navigation = ({ activeTab, setTab }) => (
-  <nav className="fixed bottom-0 left-0 w-full bg-slate-900 border-t border-slate-700 pb-safe pt-2 px-4 flex justify-around items-center z-50 text-xs sm:text-sm">
-    <button onClick={() => setTab('learn')} className={`flex flex-col items-center p-2 ${activeTab === 'learn' ? 'text-blue-400' : 'text-slate-400'}`}>
-      <BookOpen size={24} />
-      <span>Learn</span>
-    </button>
-    <button onClick={() => setTab('playground')} className={`flex flex-col items-center p-2 ${activeTab === 'playground' ? 'text-purple-400' : 'text-slate-400'}`}>
-      <Terminal size={24} />
-      <span>Code</span>
-    </button>
-    <button onClick={() => setTab('challenges')} className={`flex flex-col items-center p-2 ${activeTab === 'challenges' ? 'text-yellow-400' : 'text-slate-400'}`}>
-      <Rocket size={24} />
-      <span>Missions</span>
-    </button>
-  </nav>
-);
-
-const ResultTable = ({ data, error }) => {
-  if (error) return (
-    <div className="bg-red-900/50 border border-red-500 text-red-200 p-4 rounded-lg flex items-start gap-2 animate-pulse">
-      <AlertCircle className="shrink-0 mt-1" size={18} />
-      <span className="font-mono text-sm">{error}</span>
-    </div>
-  );
-  
-  if (!data || data.length === 0) return (
-    <div className="text-slate-500 italic text-center p-8 border border-slate-700 border-dashed rounded-lg">
-      No results returned from deep space...
-    </div>
-  );
-
-  const cols = Object.keys(data[0]);
-
-  return (
-    <div className="overflow-x-auto rounded-lg border border-slate-700 shadow-xl">
-      <table className="w-full text-left text-sm text-slate-300">
-        <thead className="bg-slate-800 uppercase font-mono text-xs text-slate-400">
-          <tr>
-            {cols.map(col => <th key={col} className="px-4 py-3 border-b border-slate-700">{col}</th>)}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-700 bg-slate-900/50">
-          {data.map((row, i) => (
-            <tr key={i} className="hover:bg-slate-800/50 transition-colors">
-              {cols.map(col => <td key={col} className="px-4 py-3">{row[col]}</td>)}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-};
-
-const Editor = ({ initialQuery, onRun, layout = "default" }) => {
-  const [query, setQuery] = useState(initialQuery);
-
-  useEffect(() => { setQuery(initialQuery); }, [initialQuery]);
-
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="relative">
-        <textarea
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          className="w-full h-32 bg-slate-950 text-green-400 font-mono text-base p-4 rounded-lg border border-slate-700 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none shadow-inner resize-none"
-          spellCheck="false"
-        />
-        <div className="absolute top-2 right-2 flex gap-2">
-           <button 
-            onClick={() => setQuery(initialQuery)}
-            className="p-1 bg-slate-800 text-slate-400 rounded hover:text-white"
-            title="Reset"
-          >
-            <RefreshCw size={14} />
-          </button>
-        </div>
-      </div>
-      <button 
-        onClick={() => onRun(query)}
-        className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded-lg flex items-center justify-center gap-2 shadow-lg shadow-blue-900/20 active:scale-95 transition-all"
-      >
-        <Play size={20} fill="currentColor" />
-        RUN QUERY
-      </button>
-    </div>
-  );
-};
-
-// --- SCREENS ---
-
-const LearnScreen = ({ onStartChallenge }) => (
-  <div className="pb-24 pt-6 px-4 max-w-2xl mx-auto">
-    <header className="mb-8 text-center">
-      <h1 className="text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-400 mb-2">Space SQL</h1>
-      <p className="text-slate-400">Master the database of the galaxy.</p>
-    </header>
-
-    <div className="space-y-6">
-      {LEVELS.map((level) => (
-        <div key={level.id} className="bg-slate-800/50 border border-slate-700 rounded-xl p-6 hover:border-blue-500/50 transition-colors">
-          <div className="flex justify-between items-start mb-4">
-            <div>
-              <span className="text-blue-400 text-xs font-bold tracking-wider uppercase">Level {level.id}</span>
-              <h3 className="text-xl font-bold text-white mt-1">{level.title}</h3>
-            </div>
-            {level.keywords.map(k => (
-               <span key={k} className="hidden sm:inline-block text-[10px] bg-slate-900 text-slate-400 px-2 py-1 rounded border border-slate-700 ml-1">{k}</span>
-            ))}
-          </div>
-          
-          <p className="text-slate-300 mb-4 leading-relaxed">{level.content}</p>
-          
-          <div className="bg-slate-950 rounded p-3 font-mono text-sm text-green-400 mb-4 border-l-4 border-green-500">
-            {level.example}
-          </div>
-
-          <button 
-            onClick={() => onStartChallenge(level.id)}
-            className="w-full py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-white font-medium flex items-center justify-center gap-2 transition-colors"
-          >
-            Start Mission <ChevronRight size={16} />
-          </button>
-        </div>
-      ))}
-    </div>
-  </div>
-);
-
-const PlaygroundScreen = () => {
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState(null);
-
-  const handleRun = (q) => {
-    try {
-      const data = executeQuery(q, ASTRONAUTS_DATA); // Default to full context
-      setResult(data);
-      setError(null);
-    } catch (e) {
-      setError(e.message);
-      setResult(null);
-    }
-  };
-
-  return (
-    <div className="pb-24 pt-4 px-4 h-screen flex flex-col max-w-4xl mx-auto">
-      <h2 className="text-2xl font-bold text-white mb-4 flex items-center gap-2">
-        <Terminal className="text-purple-400" />
-        SQL Playground
-      </h2>
-      
-      <div className="mb-4 bg-slate-800/50 p-3 rounded-lg text-sm text-slate-400 border border-slate-700">
-        <p className="mb-2 font-bold text-slate-300">Available Tables:</p>
-        <div className="flex gap-4">
-          <div>
-            <span className="text-yellow-400 font-mono">astronauts</span>
-            <span className="text-xs block text-slate-500">id, name, rank, missions, planet, age</span>
-          </div>
-          <div>
-            <span className="text-yellow-400 font-mono">moons</span>
-            <span className="text-xs block text-slate-500">id, name, crater_count, gravity</span>
-          </div>
-        </div>
-      </div>
-
-      <Editor initialQuery="SELECT * FROM astronauts" onRun={handleRun} />
-      
-      <div className="mt-6 flex-1 min-h-0 overflow-auto">
-        <h3 className="text-slate-400 text-xs uppercase font-bold tracking-wider mb-2">Results Feed</h3>
-        <ResultTable data={result} error={error} />
-      </div>
-    </div>
-  );
-};
-
-const ChallengeScreen = ({ initialLevelId }) => {
-  const [currentLevelId, setCurrentLevelId] = useState(initialLevelId || 1);
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState(null);
-  const [success, setSuccess] = useState(false);
-
-  const level = LEVELS.find(l => l.id === currentLevelId);
-
-  // Reset state when level changes
-  useEffect(() => {
-    setResult(null);
-    setError(null);
-    setSuccess(false);
-  }, [currentLevelId]);
-
-  const handleRun = (userQuery) => {
-    try {
-      setError(null);
-      setSuccess(false);
-      
-      // 1. Run user query
-      const userResult = executeQuery(userQuery, ASTRONAUTS_DATA);
-      setResult(userResult);
-
-      // 2. Run official solution
-      const solutionResult = executeQuery(level.solutionQuery, ASTRONAUTS_DATA);
-
-      // 3. Compare (Basic JSON stringify comparison)
-      if (JSON.stringify(userResult) === JSON.stringify(solutionResult)) {
-        setSuccess(true);
-      } else {
-        // Simple heuristic hint
-        if (userResult.length === 0 && solutionResult.length > 0) {
-            setError("Mission failed: No data returned.");
-        } else if (userResult.length !== solutionResult.length) {
-            setError("Mission failed: Incorrect number of rows returned.");
-        } else {
-            setError("Mission failed: The data doesn't match the objective.");
         }
       }
+    </script>
 
-    } catch (e) {
-      setError(e.message);
-      setResult(null);
-    }
-  };
+    <!-- React Dependencies -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Icons: Pinned to 0.263.1 for stability in standalone HTML -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/lucide-react@0.263.1/dist/umd/lucide-react.min.js"></script>
 
-  const nextLevel = () => {
-    if (currentLevelId < LEVELS.length) {
-      setCurrentLevelId(currentLevelId + 1);
-    }
-  };
+    <style>
+        body { 
+            background-color: #0b0e17; 
+            overscroll-behavior-y: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* Hide scrollbar for clean app look */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #0b0e17; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+        .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
 
-  return (
-    <div className="pb-24 pt-4 px-4 max-w-3xl mx-auto">
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-xl font-bold text-white flex items-center gap-2">
-          <Star className="text-yellow-400" fill="currentColor" />
-          Mission {level.id}: {level.title}
-        </h2>
-        <span className="text-xs bg-slate-800 text-slate-400 px-2 py-1 rounded">
-          {currentLevelId} / {LEVELS.length}
-        </span>
-      </div>
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+        
+        // Access icons with fallback to prevent crashes if CDN fails
+        const L = window.lucideReact || {};
+        const FallbackIcon = (props) => <span className="opacity-50">★</span>;
+        
+        const Rocket = L.Rocket || FallbackIcon;
+        const BookOpen = L.BookOpen || FallbackIcon;
+        const Terminal = L.Terminal || FallbackIcon;
+        const Play = L.Play || FallbackIcon;
+        const Star = L.Star || FallbackIcon;
+        const Trophy = L.Trophy || FallbackIcon;
+        const AlertCircle = L.AlertCircle || FallbackIcon;
+        const CheckCircle = L.CheckCircle || FallbackIcon;
+        const ChevronRight = L.ChevronRight || FallbackIcon;
+        const RefreshCw = L.RefreshCw || FallbackIcon;
+        const Database = L.Database || FallbackIcon;
 
-      <div className="bg-blue-900/20 border border-blue-500/30 p-4 rounded-xl mb-6">
-        <h3 className="text-blue-300 font-bold mb-1 uppercase text-xs tracking-wider">Objective</h3>
-        <p className="text-lg text-white">{level.challenge}</p>
-      </div>
+        // --- MOCK DATABASE ---
+        const MOON_DATA = [
+          { id: 1, name: "Phobos", planet: "Mars", crater_count: 50, gravity: 1.6 },
+          { id: 2, name: "Titan", planet: "Saturn", crater_count: 15, gravity: 1.4 },
+          { id: 3, name: "Europa", planet: "Jupiter", crater_count: 5, gravity: 1.3 },
+          { id: 4, name: "Ganymede", planet: "Jupiter", crater_count: 120, gravity: 1.4 },
+          { id: 5, name: "Luna", planet: "Earth", crater_count: 500, gravity: 1.6 },
+        ];
 
-      <Editor initialQuery="" onRun={handleRun} />
+        const ASTRONAUTS_DATA = [
+          { id: 1, name: "Buzz", rank: "Commander", missions: 5, planet: "Mars", age: 34 },
+          { id: 2, name: "Sarah", rank: "Pilot", missions: 3, planet: "Mars", age: 29 },
+          { id: 3, name: "Neil", rank: "Commander", missions: 8, planet: "Moon", age: 42 },
+          { id: 4, name: "Mae", rank: "Scientist", missions: 2, planet: "Jupiter", age: 27 },
+          { id: 5, name: "Chris", rank: "Engineer", missions: 4, planet: "Moon", age: 31 },
+          { id: 6, name: "Ellen", rank: "Pilot", missions: 6, planet: "Jupiter", age: 36 },
+          { id: 7, name: "Yuri", rank: "Pilot", missions: 1, planet: "Earth", age: 25 },
+        ];
 
-      {success && (
-        <div className="mt-6 bg-green-500/20 border border-green-500 text-green-200 p-6 rounded-xl flex flex-col items-center animate-in fade-in zoom-in duration-300">
-          <Trophy size={48} className="text-yellow-400 mb-2" />
-          <h3 className="text-xl font-bold text-white">Mission Accomplished!</h3>
-          <p className="mb-4">Excellent work, cadet.</p>
-          {currentLevelId < LEVELS.length ? (
+        // --- CUSTOM SQL ENGINE ---
+        const executeQuery = (query, db) => {
+          try {
+            const q = query.trim().replace(/;/g, '');
+            if (!q) return [];
+            
+            const normalizedQ = q.replace(/\s+/g, ' ');
+            const selectMatch = normalizedQ.match(/^SELECT\s+(.+?)\s+FROM\s+(\w+)(?:\s+WHERE\s+(.+?))?(?:\s+GROUP BY\s+(.+?))?(?:\s+ORDER BY\s+(.+?))?$/i);
+            
+            if (!selectMatch) throw new Error("Start with SELECT ... FROM table_name");
+
+            const [_, selectPart, tablePart, wherePart, groupPart, orderPart] = selectMatch;
+
+            // 1. Select Table
+            let data = [];
+            if (tablePart.toLowerCase() === 'astronauts') data = [...ASTRONAUTS_DATA];
+            else if (tablePart.toLowerCase() === 'moons') data = [...MOON_DATA];
+            else throw new Error(`Table '${tablePart}' not found. Try 'astronauts' or 'moons'.`);
+
+            // 2. Filter (WHERE)
+            if (wherePart) {
+              data = data.filter(row => {
+                const orConditions = wherePart.split(/\s+OR\s+/i);
+                return orConditions.some(orCond => {
+                  const andConditions = orCond.split(/\s+AND\s+/i);
+                  return andConditions.every(andCond => {
+                    let negate = false;
+                    let cond = andCond.trim();
+                    if (cond.toUpperCase().startsWith("NOT ")) {
+                      negate = true;
+                      cond = cond.substring(4).trim();
+                    }
+
+                    let result = false;
+                    if (cond.includes('>=')) {
+                      const [k, v] = cond.split('>=').map(s => s.trim());
+                      result = row[k] >= (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
+                    } else if (cond.includes('<=')) {
+                      const [k, v] = cond.split('<=').map(s => s.trim());
+                      result = row[k] <= (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
+                    } else if (cond.includes('<>')) {
+                      const [k, v] = cond.split('<>').map(s => s.trim());
+                      result = row[k] != (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
+                    } else if (cond.includes('>')) {
+                      const [k, v] = cond.split('>').map(s => s.trim());
+                      result = row[k] > (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
+                    } else if (cond.includes('<')) {
+                      const [k, v] = cond.split('<').map(s => s.trim());
+                      result = row[k] < (isNaN(v) ? v.replace(/'/g, "") : parseFloat(v));
+                    } else if (cond.includes('=')) {
+                      const [k, v] = cond.split('=').map(s => s.trim());
+                      const val = v.replace(/'/g, "");
+                      result = String(row[k]).toLowerCase() === String(val).toLowerCase();
+                    }
+                    return negate ? !result : result;
+                  });
+                });
+              });
+            }
+
+            // 3. Grouping
+            let isGrouped = false;
+            if (groupPart) {
+              isGrouped = true;
+              const groupCol = groupPart.trim();
+              const groups = {};
+              data.forEach(row => {
+                const key = row[groupCol];
+                if (!groups[key]) groups[key] = [];
+                groups[key].push(row);
+              });
+              data = Object.keys(groups).map(key => ({ _groupKey: key, rows: groups[key] }));
+            }
+
+            // 4. Selection & Aggregates
+            const cols = selectPart.split(',').map(c => c.trim());
+            const isDistinct = selectPart.toUpperCase().startsWith('DISTINCT ');
+            
+            let finalData = [];
+            
+            if (isGrouped) {
+              finalData = data.map(group => {
+                const rowObj = {};
+                cols.forEach(col => {
+                  const colUpper = col.toUpperCase();
+                  if (colUpper.includes('COUNT(*)')) rowObj['count'] = group.rows.length;
+                  else if (colUpper.includes('SUM(')) {
+                     const field = col.match(/\((.+)\)/)[1];
+                     rowObj[`sum_${field}`] = group.rows.reduce((acc, r) => acc + (r[field]||0), 0);
+                  } else if (colUpper.includes('AVG(')) {
+                     const field = col.match(/\((.+)\)/)[1];
+                     const sum = group.rows.reduce((acc, r) => acc + (r[field]||0), 0);
+                     rowObj[`avg_${field}`] = parseFloat((sum / group.rows.length).toFixed(1));
+                  } else if (colUpper.includes('MAX(')) {
+                     const field = col.match(/\((.+)\)/)[1];
+                     rowObj[`max_${field}`] = Math.max(...group.rows.map(r => r[field]));
+                  } else {
+                     rowObj[col] = group.rows[0][col]; 
+                  }
+                });
+                return rowObj;
+              });
+            } else {
+              const hasAggregates = cols.some(c => c.toUpperCase().match(/(SUM|COUNT|AVG|MAX|MIN)\(/));
+              if (hasAggregates) {
+                const rowObj = {};
+                cols.forEach(col => {
+                   const colUpper = col.toUpperCase();
+                   if (colUpper.includes('COUNT(*)')) rowObj['count'] = data.length;
+                   else if (colUpper.includes('SUM(')) {
+                     const field = col.match(/\((.+)\)/)[1];
+                     rowObj[`sum_${field}`] = data.reduce((acc, r) => acc + (r[field]||0), 0);
+                   } else if (colUpper.includes('AVG(')) {
+                     const field = col.match(/\((.+)\)/)[1];
+                     const sum = data.reduce((acc, r) => acc + (r[field]||0), 0);
+                     rowObj[`avg_${field}`] = data.length ? parseFloat((sum / data.length).toFixed(1)) : 0;
+                   } else if (colUpper.includes('MAX(')) {
+                     const field = col.match(/\((.+)\)/)[1];
+                     rowObj[`max_${field}`] = data.length ? Math.max(...data.map(r => r[field])) : 0;
+                   }
+                });
+                finalData = [rowObj];
+              } else {
+                finalData = data.map(row => {
+                  if (cols[0] === '*') return row;
+                  const newRow = {};
+                  cols.forEach(c => {
+                     const cleanC = c.replace('DISTINCT ', '');
+                     newRow[cleanC] = row[cleanC];
+                  });
+                  return newRow;
+                });
+              }
+            }
+
+            if (isDistinct && !isGrouped) {
+               const seen = new Set();
+               finalData = finalData.filter(row => {
+                 const key = JSON.stringify(row);
+                 if (seen.has(key)) return false;
+                 seen.add(key);
+                 return true;
+               });
+            }
+
+            // 5. Order By
+            if (orderPart) {
+              const [col, dir] = orderPart.trim().split(/\s+/);
+              const isDesc = dir && dir.toUpperCase() === 'DESC';
+              finalData.sort((a, b) => {
+                if (a[col] < b[col]) return isDesc ? 1 : -1;
+                if (a[col] > b[col]) return isDesc ? -1 : 1;
+                return 0;
+              });
+            }
+
+            return finalData;
+          } catch (err) {
+            throw err;
+          }
+        };
+
+        // --- LESSON DATA ---
+        const LEVELS = [
+          {
+            id: 1, title: "Launch Sequence (SELECT)",
+            desc: "Retrieve data from the computer.",
+            content: "Welcome to Space Command. To see your crew, use SELECT. The * symbol selects ALL columns.",
+            example: "SELECT * FROM astronauts",
+            challenge: "Select all data from the 'astronauts' table.",
+            solutionQuery: "SELECT * FROM astronauts",
+            keywords: ["SELECT", "FROM", "*"]
+          },
+          {
+            id: 2, title: "Target Lock (WHERE)",
+            desc: "Find specific astronauts.",
+            content: "Use WHERE to filter results. You can use = for text and > or < for numbers.",
+            example: "SELECT * FROM astronauts WHERE planet = 'Mars'",
+            challenge: "Find all astronauts stationed on 'Jupiter'.",
+            solutionQuery: "SELECT * FROM astronauts WHERE planet = 'Jupiter'",
+            keywords: ["WHERE", "=", ">", "<"]
+          },
+          {
+            id: 3, title: "Complex Navigation (AND/OR)",
+            desc: "Combine conditions.",
+            content: "AND requires both rules to be true. OR requires only one.",
+            example: "SELECT * FROM astronauts WHERE planet = 'Mars' AND age > 30",
+            challenge: "Find pilots (rank = 'Pilot') who have done more than 2 missions.",
+            solutionQuery: "SELECT * FROM astronauts WHERE rank = 'Pilot' AND missions > 2",
+            keywords: ["AND", "OR", "NOT"]
+          },
+          {
+            id: 4, title: "Rank & File (ORDER BY)",
+            desc: "Sort your data.",
+            content: "ORDER BY sorts data. Use DESC to sort from biggest to smallest.",
+            example: "SELECT * FROM astronauts ORDER BY age DESC",
+            challenge: "Show all astronauts sorted by missions (most missions first).",
+            solutionQuery: "SELECT * FROM astronauts ORDER BY missions DESC",
+            keywords: ["ORDER BY", "DESC", "ASC"]
+          },
+          {
+            id: 5, title: "Mission Report (Aggregates)",
+            desc: "Math in space.",
+            content: "COUNT(*) counts rows. MAX(col) finds the highest value. AVG(col) finds the average.",
+            example: "SELECT AVG(age) FROM astronauts",
+            challenge: "Find the MAX (highest) number of missions completed by any astronaut.",
+            solutionQuery: "SELECT MAX(missions) FROM astronauts",
+            keywords: ["MAX", "COUNT", "AVG", "SUM"]
+          },
+          {
+            id: 6, title: "Squadron Analysis (GROUP BY)",
+            desc: "Group data together.",
+            content: "GROUP BY puts rows with the same value into buckets. Great for counting categories.",
+            example: "SELECT planet, COUNT(*) FROM astronauts GROUP BY planet",
+            challenge: "Count how many astronauts are at each rank (GROUP BY rank).",
+            solutionQuery: "SELECT rank, COUNT(*) FROM astronauts GROUP BY rank",
+            keywords: ["GROUP BY"]
+          }
+        ];
+
+        // --- COMPONENTS ---
+
+        const NavButton = ({ id, label, icon: Icon, active, onClick }) => (
+          <button 
+            onClick={onClick} 
+            className={`flex flex-col items-center gap-1 p-2 w-full transition-colors ${active ? 'text-blue-400' : 'text-slate-500'}`}
+          >
+            <Icon size={24} strokeWidth={active ? 2.5 : 2} />
+            <span className="text-[10px] font-bold uppercase tracking-wider">{label}</span>
+          </button>
+        );
+
+        const ResultTable = ({ data, error }) => {
+          if (error) return (
+            <div className="bg-red-500/10 border border-red-500/50 text-red-200 p-4 rounded-lg flex gap-3 animate-pulse">
+              <AlertCircle className="shrink-0" />
+              <span className="font-mono text-sm">{error}</span>
+            </div>
+          );
+          if (!data || data.length === 0) return (
+            <div className="text-slate-600 text-center p-8 border-2 border-dashed border-slate-800 rounded-lg">
+              <div className="text-4xl mb-2">🔭</div>
+              <p>No data found in this sector.</p>
+            </div>
+          );
+          const cols = Object.keys(data[0]);
+          return (
+            <div className="overflow-x-auto rounded-lg border border-slate-700 shadow-2xl bg-space-800">
+              <table className="w-full text-left text-sm text-slate-300">
+                <thead className="bg-slate-900 uppercase font-mono text-xs text-slate-400">
+                  <tr>{cols.map(c => <th key={c} className="px-4 py-3 border-b border-slate-700">{c}</th>)}</tr>
+                </thead>
+                <tbody className="divide-y divide-slate-700">
+                  {data.map((r, i) => (
+                    <tr key={i} className="hover:bg-slate-700/50">
+                      {cols.map(c => <td key={c} className="px-4 py-3 whitespace-nowrap">{r[c]}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        };
+
+        const Editor = ({ value, onChange, onRun }) => (
+          <div className="space-y-3">
+            <div className="relative group">
+              <textarea
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                className="w-full h-32 bg-slate-900 text-green-400 font-mono text-base p-4 rounded-xl border border-slate-700 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none shadow-inner resize-none transition-all"
+                spellCheck="false"
+                placeholder="SELECT ..."
+              />
+              <div className="absolute bottom-3 right-3 opacity-50 text-xs text-slate-500 pointer-events-none group-hover:opacity-100 transition-opacity">
+                SQL EDITOR
+              </div>
+            </div>
             <button 
-              onClick={nextLevel}
-              className="bg-green-600 hover:bg-green-500 text-white px-6 py-2 rounded-lg font-bold shadow-lg"
+              onClick={onRun}
+              className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-blue-900/40 active:scale-95 transition-all"
             >
-              Next Mission
+              <Play size={20} fill="currentColor" /> RUN CODE
             </button>
-          ) : (
-            <p className="text-yellow-400 font-bold">ALL MISSIONS COMPLETE!</p>
-          )}
-        </div>
-      )}
+          </div>
+        );
 
-      <div className="mt-8">
-        <ResultTable data={result} error={error} />
-      </div>
-    </div>
-  );
-};
+        // --- SCREENS ---
 
+        const LearnScreen = ({ onStart }) => (
+          <div className="px-4 py-6 pb-24 max-w-2xl mx-auto space-y-6">
+            <div className="text-center space-y-2 mb-8">
+              <div className="inline-flex items-center justify-center p-3 bg-blue-500/10 rounded-full mb-2">
+                <Rocket size={32} className="text-blue-400" />
+              </div>
+              <h1 className="text-3xl font-black text-white tracking-tight">Space SQL</h1>
+              <p className="text-slate-400">Cadet Training Program</p>
+            </div>
+            
+            <div className="space-y-4">
+              {LEVELS.map(l => (
+                <div key={l.id} className="bg-space-800 border border-slate-700/50 rounded-xl p-5 hover:border-blue-500/50 transition-all">
+                  <div className="flex justify-between items-start mb-3">
+                    <h3 className="text-lg font-bold text-white">
+                      <span className="text-blue-500 mr-2">#{l.id}</span>
+                      {l.title}
+                    </h3>
+                  </div>
+                  <p className="text-slate-300 text-sm mb-4 leading-relaxed">{l.content}</p>
+                  <div className="bg-slate-950 p-3 rounded-lg font-mono text-xs text-green-400 mb-4 border-l-2 border-green-500">
+                    {l.example}
+                  </div>
+                  <button onClick={() => onStart(l.id)} className="w-full py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2">
+                    Start Mission <ChevronRight size={16} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
 
-// --- MAIN APP ---
+        const PlaygroundScreen = () => {
+          const [query, setQuery] = useState("SELECT * FROM astronauts");
+          const [result, setResult] = useState(null);
+          const [error, setError] = useState(null);
 
-export default function App() {
-  const [activeTab, setActiveTab] = useState('learn');
-  const [targetLevel, setTargetLevel] = useState(1);
+          const run = () => {
+            try {
+              setResult(executeQuery(query));
+              setError(null);
+            } catch(e) { setError(e.message); setResult(null); }
+          };
 
-  const startChallenge = (id) => {
-    setTargetLevel(id);
-    setActiveTab('challenges');
-  };
+          return (
+            <div className="px-4 py-6 pb-24 h-screen flex flex-col max-w-4xl mx-auto">
+              <h2 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
+                <Terminal className="text-purple-400" /> Free Flight
+              </h2>
+              <div className="bg-space-800 p-3 rounded-lg mb-4 text-xs text-slate-400 border border-slate-700 flex gap-4 overflow-x-auto">
+                 <div className="shrink-0">
+                   <span className="text-yellow-400 font-mono font-bold">astronauts</span>
+                   <br/>id, name, rank, missions, planet, age
+                 </div>
+                 <div className="shrink-0">
+                   <span className="text-yellow-400 font-mono font-bold">moons</span>
+                   <br/>id, name, planet, crater_count, gravity
+                 </div>
+              </div>
+              <Editor value={query} onChange={setQuery} onRun={run} />
+              <div className="mt-6 flex-1 min-h-0 overflow-auto">
+                <ResultTable data={result} error={error} />
+              </div>
+            </div>
+          );
+        };
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-200 font-sans selection:bg-blue-500/30">
-      
-      {/* PWA Hint for desktop view since this is mainly mobile focused */}
-      <div className="hidden lg:block fixed top-4 right-4 text-xs text-slate-600">
-        Best viewed on Mobile
-      </div>
+        const ChallengeScreen = ({ initialLevel }) => {
+          const [levelId, setLevelId] = useState(initialLevel);
+          const [query, setQuery] = useState("");
+          const [result, setResult] = useState(null);
+          const [error, setError] = useState(null);
+          const [success, setSuccess] = useState(false);
 
-      <main>
-        {activeTab === 'learn' && <LearnScreen onStartChallenge={startChallenge} />}
-        {activeTab === 'playground' && <PlaygroundScreen />}
-        {activeTab === 'challenges' && <ChallengeScreen initialLevelId={targetLevel} />}
-      </main>
+          const level = LEVELS.find(l => l.id === levelId);
 
-      <Navigation activeTab={activeTab} setTab={setActiveTab} />
-    </div>
-  );
-}
+          useEffect(() => {
+            setResult(null); setError(null); setSuccess(false); setQuery("");
+          }, [levelId]);
+
+          const run = () => {
+            try {
+              setError(null); setSuccess(false);
+              const userRes = executeQuery(query);
+              const solRes = executeQuery(level.solutionQuery);
+              setResult(userRes);
+
+              if (JSON.stringify(userRes) === JSON.stringify(solRes)) {
+                setSuccess(true);
+              } else {
+                if (userRes.length === 0) setError("Mission failed: No data returned.");
+                else setError("Mission failed: Results do not match orders.");
+              }
+            } catch(e) { setError(e.message); setResult(null); }
+          };
+
+          return (
+            <div className="px-4 py-6 pb-24 max-w-3xl mx-auto">
+              <div className="flex justify-between items-center mb-6">
+                 <h2 className="text-xl font-bold text-white flex gap-2 items-center">
+                   <Star className="text-yellow-400" fill="currentColor" /> Mission {level.id}
+                 </h2>
+                 <span className="text-xs font-mono text-slate-500">{level.id}/{LEVELS.length}</span>
+              </div>
+              
+              <div className="bg-blue-900/20 border border-blue-500/30 p-5 rounded-xl mb-6 backdrop-blur-sm">
+                <h3 className="text-blue-300 font-bold text-xs uppercase tracking-wider mb-2">Objective</h3>
+                <p className="text-lg text-white font-medium">{level.challenge}</p>
+              </div>
+
+              <Editor value={query} onChange={setQuery} onRun={run} />
+
+              {success && (
+                <div className="mt-6 bg-green-500/10 border border-green-500 p-6 rounded-xl text-center animate-bounce-in">
+                  <Trophy size={40} className="mx-auto text-yellow-400 mb-2" />
+                  <h3 className="text-xl font-bold text-white mb-1">Mission Accomplished!</h3>
+                  {levelId < LEVELS.length ? (
+                    <button onClick={() => setLevelId(l => l + 1)} className="mt-4 bg-green-600 hover:bg-green-500 text-white font-bold py-2 px-6 rounded-lg shadow-lg">Next Mission</button>
+                  ) : <div className="mt-2 text-yellow-400 font-bold">ALL MISSIONS COMPLETE!</div>}
+                </div>
+              )}
+
+              <div className="mt-8">
+                <ResultTable data={result} error={error} />
+              </div>
+            </div>
+          );
+        };
+
+        const App = () => {
+          const [tab, setTab] = useState('learn');
+          const [level, setLevel] = useState(1);
+
+          const launchChallenge = (id) => { setLevel(id); setTab('challenge'); };
+
+          return (
+            <div className="min-h-screen font-sans text-slate-200">
+              {tab === 'learn' && <LearnScreen onStart={launchChallenge} />}
+              {tab === 'play' && <PlaygroundScreen />}
+              {tab === 'challenge' && <ChallengeScreen initialLevel={level} />}
+
+              <nav className="fixed bottom-0 left-0 w-full bg-space-900/90 backdrop-blur-md border-t border-slate-800 pb-safe pt-1 px-2 flex justify-around z-50">
+                <NavButton id="learn" label="Academy" icon={BookOpen} active={tab === 'learn'} onClick={() => setTab('learn')} />
+                <NavButton id="play" label="Console" icon={Terminal} active={tab === 'play'} onClick={() => setTab('play')} />
+                <NavButton id="challenge" label="Missions" icon={Rocket} active={tab === 'challenge'} onClick={() => setTab('challenge')} />
+              </nav>
+            </div>
+          );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
